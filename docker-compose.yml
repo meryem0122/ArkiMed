@@ -1,0 +1,167 @@
+services:
+
+  # ── DATABASES ──────────────────────────────────────────────────────
+
+  auth-db:
+    image: postgres:15
+    container_name: auth-db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin
+      POSTGRES_DB: authdb
+    volumes:
+      - auth-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d authdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  patient-db:
+    image: postgres:15
+    container_name: patient-db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin
+      POSTGRES_DB: patientdb
+    volumes:
+      - patient-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d patientdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  doctor-db:
+    image: postgres:15
+    container_name: doctor-db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin
+      POSTGRES_DB: doctordb
+    volumes:
+      - doctor-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d doctordb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  access-db:
+    image: postgres:15
+    container_name: access-db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin
+      POSTGRES_DB: accessdb
+    volumes:
+      - access-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d accessdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  admin-db:
+    image: postgres:15
+    container_name: admin-db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin
+      POSTGRES_DB: admindb
+    volumes:
+      - admin-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d admindb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ── SERVICES ───────────────────────────────────────────────────────
+
+  auth-service:
+    build: ./auth-service
+    container_name: auth-service
+    env_file: ./auth-service/.env
+    depends_on:
+      auth-db:
+        condition: service_healthy
+
+  patient-service:
+    build: ./patient-service
+    container_name: patient-service
+    env_file: ./patient-service/.env
+    depends_on:
+      patient-db:
+        condition: service_healthy
+
+  doctor-service:
+    build: ./doctor-service
+    container_name: doctor-service
+    env_file: ./doctor-service/.env
+    depends_on:
+      doctor-db:
+        condition: service_healthy
+
+  access-service:
+    build: ./access-service
+    container_name: access-service
+    env_file: ./access-service/.env
+    depends_on:
+      access-db:
+        condition: service_healthy
+      patient-service:
+        condition: service_started
+      doctor-service:
+        condition: service_started
+
+  admin-service:
+    build: ./admin-service
+    container_name: admin-service
+    env_file: ./admin-service/.env
+    depends_on:
+      admin-db:
+        condition: service_healthy
+      doctor-service:
+        condition: service_started
+
+  # ── API GATEWAY ────────────────────────────────────────────────────
+
+  api-gateway:
+    image: nginx:alpine
+    container_name: api-gateway
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      auth-service:
+        condition: service_started
+      patient-service:
+        condition: service_started
+      doctor-service:
+        condition: service_started
+      access-service:
+        condition: service_started
+      admin-service:
+        condition: service_started
+
+  # ── FRONTEND ───────────────────────────────────────────────────────
+
+  frontend:
+    build: ./frontend
+    container_name: frontend
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./frontend/src:/app/src
+
+    depends_on:
+      - api-gateway
+
+volumes:
+  auth-data:
+  patient-data:
+  doctor-data:
+  access-data:
+  admin-data:
