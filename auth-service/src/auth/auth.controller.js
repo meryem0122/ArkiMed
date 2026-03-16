@@ -127,3 +127,37 @@ export const getMe = async (req, res) => {
     res.status(500).json({ error: 'Internal server error' });
   }
 };
+
+// ── Get pending (inactive) doctor accounts (internal) ────────────
+export const getPendingDoctors = async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT id, email, role, is_active, created_at
+       FROM users
+       WHERE role = 'doctor' AND is_active = false
+       ORDER BY created_at ASC`
+    );
+    res.status(200).json(result.rows);
+  } catch (error) {
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};
+
+// ── Activate a doctor account (internal — called by admin-service) ─
+export const activateDoctor = async (req, res) => {
+  try {
+    const { userId } = req.params;
+    const result = await pool.query(
+      `UPDATE users SET is_active = true
+       WHERE id = $1 AND role = 'doctor'
+       RETURNING id, email, role, is_active`,
+      [userId]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Doctor not found' });
+    }
+    res.status(200).json(result.rows[0]);
+  } catch (error) {
+    res.status(500).json({ error: 'Internal server error' });
+  }
+};

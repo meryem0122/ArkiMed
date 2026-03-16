@@ -1,7 +1,8 @@
 import pool from '../config/db.js';
 
+const AUTH_SERVICE = process.env.AUTH_SERVICE_URL || 'http://auth-service:3000';
+
 // ── Create doctor profile ────────────────────────────────────────────
-// Called by the doctor right after registering via auth-service
 export const createProfile = async (req, res) => {
   try {
     const { first_name, last_name, specialty, license_number, phone, hospital } = req.body;
@@ -9,31 +10,43 @@ export const createProfile = async (req, res) => {
 
     // One profile per user
     const existing = await pool.query(
-      'SELECT id FROM doctors WHERE user_id = $1',
-      [user_id]
+      'SELECT id FROM doctors WHERE user_id = $1', [user_id]
     );
     if (existing.rows.length > 0) {
       return res.status(409).json({ error: 'Profile already exists' });
     }
 
-    // Check license number is not already registered
+    // Check license number uniqueness
     const licenseCheck = await pool.query(
-      'SELECT id FROM doctors WHERE license_number = $1',
-      [license_number]
+      'SELECT id FROM doctors WHERE license_number = $1', [license_number]
     );
     if (licenseCheck.rows.length > 0) {
       return res.status(409).json({ error: 'License number already registered' });
     }
 
+    // If the doctor's auth account is already active (admin verified them
+    // before they created their profile), auto-set is_verified = true
+    let isVerified = false;
+    try {
+      const authRes = await fetch(`${AUTH_SERVICE}/auth/internal/pending-doctors`);
+      const pending = await authRes.json();
+      // If NOT in the pending list, they are already active
+      isVerified = !pending.some(d => d.id === user_id);
+    } catch {
+      // Can't reach auth-service — default to false
+    }
+
     const result = await pool.query(
-      `INSERT INTO doctors (user_id, first_name, last_name, specialty, license_number, phone, hospital)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO doctors (user_id, first_name, last_name, specialty, license_number, phone, hospital, is_verified)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING *`,
-      [user_id, first_name, last_name, specialty, license_number, phone, hospital]
+      [user_id, first_name, last_name, specialty, license_number, phone, hospital, isVerified]
     );
 
     res.status(201).json({
-      message: 'Doctor profile created. Awaiting admin verification.',
+      message: isVerified
+        ? 'Doctor profile created successfully.'
+        : 'Doctor profile created. Awaiting admin verification.',
       doctor: result.rows[0]
     });
 
@@ -47,8 +60,7 @@ export const createProfile = async (req, res) => {
 export const getMyProfile = async (req, res) => {
   try {
     const result = await pool.query(
-      'SELECT * FROM doctors WHERE user_id = $1',
-      [req.user.id]
+      'SELECT * FROM doctors WHERE user_id = $1', [req.user.id]
     );
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Profile not found. Please complete your profile.' });
@@ -59,8 +71,7 @@ export const getMyProfile = async (req, res) => {
   }
 };
 
-// ── Get doctor by user_id (internal — used by access-service) ────────
-// No auth required — only reachable inside Docker network
+// ── Get doctor by user_id (internal) ────────────────────────────────
 export const getDoctorByUserId = async (req, res) => {
   try {
     const { userId } = req.params;
@@ -89,26 +100,19 @@ export const getPendingDoctors = async (req, res) => {
   }
 };
 
-// ── Verify a doctor (admin only — called by admin-service internally) ─
+// ── Verify a doctor (admin only) ─────────────────────────────────────
 export const verifyDoctor = async (req, res) => {
   try {
     const { userId } = req.params;
-
     const result = await pool.query(
-      `UPDATE doctors SET is_verified = true
-       WHERE user_id = $1
+      `UPDATE doctors SET is_verified = true WHERE user_id = $1
        RETURNING id, user_id, first_name, last_name, specialty, is_verified`,
       [userId]
     );
-
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Doctor not found' });
     }
-
-    res.status(200).json({
-      message: 'Doctor verified successfully',
-      doctor: result.rows[0]
-    });
+    res.status(200).json({ message: 'Doctor verified successfully', doctor: result.rows[0] });
   } catch (error) {
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -118,22 +122,15 @@ export const verifyDoctor = async (req, res) => {
 export const deactivateDoctor = async (req, res) => {
   try {
     const { userId } = req.params;
-
     const result = await pool.query(
-      `UPDATE doctors SET is_verified = false
-       WHERE user_id = $1
+      `UPDATE doctors SET is_verified = false WHERE user_id = $1
        RETURNING id, user_id, first_name, last_name, is_verified`,
       [userId]
     );
-
     if (result.rows.length === 0) {
       return res.status(404).json({ error: 'Doctor not found' });
     }
-
-    res.status(200).json({
-      message: 'Doctor deactivated',
-      doctor: result.rows[0]
-    });
+    res.status(200).json({ message: 'Doctor deactivated', doctor: result.rows[0] });
   } catch (error) {
     res.status(500).json({ error: 'Internal server error' });
   }
