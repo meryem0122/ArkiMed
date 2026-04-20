@@ -77,6 +77,21 @@ services:
       timeout: 5s
       retries: 10
 
+  file-db:
+    image: postgres:15
+    container_name: file-db
+    environment:
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: admin
+      POSTGRES_DB: filedb
+    volumes:
+      - file-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d filedb"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   # ── SERVICES ───────────────────────────────────────────────────────
 
   auth-service:
@@ -125,6 +140,14 @@ services:
       doctor-service:
         condition: service_started
 
+  file-service:
+    build: ./file-service
+    container_name: file-service
+    env_file: ./file-service/.env
+    depends_on:
+      file-db:
+        condition: service_healthy
+
   # ── API GATEWAY ────────────────────────────────────────────────────
 
   api-gateway:
@@ -145,6 +168,8 @@ services:
         condition: service_started
       admin-service:
         condition: service_started
+      file-service:
+        condition: service_started
 
   # ── FRONTEND ───────────────────────────────────────────────────────
 
@@ -153,9 +178,6 @@ services:
     container_name: frontend
     ports:
       - "5173:5173"
-    volumes:
-      - ./frontend/src:/app/src
-
     depends_on:
       - api-gateway
 
@@ -165,3 +187,4 @@ volumes:
   doctor-data:
   access-data:
   admin-data:
+  file-data:
